@@ -6,18 +6,21 @@
   <title>cuscus — Audit your git branches</title>
   <meta name="description" content="A tiny Go CLI that audits local git branches. Spot stale, merged, and forgotten branches in one table. Zero config.">
 
-  <!-- Open Graph -->
+  <!-- Open Graph (uses GitHub's auto-generated repo social preview) -->
   <meta property="og:type" content="website">
   <meta property="og:title" content="cuscus — Git branch auditor">
   <meta property="og:description" content="Spot stale, merged, and forgotten git branches in one table. One command, zero config.">
-  <meta property="og:image" content="https://iamkorun.github.io/cuscus/og.png">
+  <meta property="og:image" content="https://opengraph.githubassets.com/1/iamkorun/cuscus">
   <meta property="og:url" content="https://iamkorun.github.io/cuscus">
+  <meta property="og:site_name" content="cuscus">
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="cuscus — Git branch auditor">
   <meta name="twitter:description" content="Spot stale, merged, and forgotten git branches in one table.">
-  <meta name="twitter:image" content="https://iamkorun.github.io/cuscus/og.png">
+  <meta name="twitter:image" content="https://opengraph.githubassets.com/1/iamkorun/cuscus">
+
+  <link rel="canonical" href="https://iamkorun.github.io/cuscus">
 
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -238,7 +241,7 @@
           <span class="ml-3 text-muted text-xs font-mono flex-1">terminal</span>
           <button class="copy-btn" id="install-copy" onclick="copyInstall()">copy</button>
         </div>
-        <div class="p-4 text-left">
+        <div class="p-4 text-left overflow-x-auto whitespace-nowrap">
           <span class="text-muted">$</span>
           <span class="text-em font-mono ml-2" id="install-cmd">go install github.com/iamkorun/cuscus/cmd/cuscus@latest</span>
           <span class="animate-cursor-blink text-em ml-0.5">▌</span>
@@ -246,12 +249,12 @@
       </div>
     </div>
 
-    <div class="flex items-center justify-center gap-4 animate-fade-up" style="animation-delay:0.4s">
+    <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 animate-fade-up" style="animation-delay:0.4s">
       <a href="https://github.com/iamkorun/cuscus/releases" target="_blank"
          class="text-sm text-dim hover:text-text transition-colors underline underline-offset-2">
         Pre-built binaries →
       </a>
-      <span class="text-border">|</span>
+      <span class="text-border hidden sm:inline">|</span>
       <a href="https://github.com/iamkorun/cuscus" target="_blank"
          class="text-sm text-dim hover:text-text transition-colors underline underline-offset-2">
         View on GitHub →
@@ -373,9 +376,9 @@
 
     <!-- Tabs -->
     <div class="flex gap-2 mb-4" id="install-tabs">
-      <button class="tab-btn active" onclick="switchTab('go-install')">go install</button>
-      <button class="tab-btn" onclick="switchTab('binary')">binary</button>
-      <button class="tab-btn" onclick="switchTab('brew')">brew</button>
+      <button class="tab-btn active" onclick="switchTab(event, 'go-install')">go install</button>
+      <button class="tab-btn" onclick="switchTab(event, 'binary')">binary</button>
+      <button class="tab-btn" onclick="switchTab(event, 'brew')">brew</button>
     </div>
 
     <div id="go-install" class="tab-panel active">
@@ -557,11 +560,11 @@
     }
 
     // Install tabs
-    function switchTab(id) {
+    function switchTab(ev, id) {
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       document.getElementById(id).classList.add('active');
-      event.target.classList.add('active');
+      ev.currentTarget.classList.add('active');
     }
 
     // Scroll reveal
