@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/iamkorun/cuscus/actions/workflows/ci.yml"><img src="https://github.com/iamkorun/cuscus/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://pkg.go.dev/github.com/iamkorun/cuscus"><img src="https://pkg.go.dev/badge/github.com/iamkorun/cuscus.svg" alt="Go Reference"></a>
+  <a href="https://goreportcard.com/report/github.com/iamkorun/cuscus"><img src="https://goreportcard.com/badge/github.com/iamkorun/cuscus" alt="Go Report Card"></a>
   <a href="https://github.com/iamkorun/cuscus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://github.com/iamkorun/cuscus/stargazers"><img src="https://img.shields.io/github/stars/iamkorun/cuscus?style=social" alt="Stars"></a>
   <a href="https://buymeacoffee.com/iamkorun"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee"></a>
@@ -56,7 +57,28 @@ Fitting for a tool that clings to your git tree and refuses to let branches get 
 
 ## Demo
 
-![demo](docs/demo.gif)
+```
+$ cd ~/code/big-monorepo
+$ cuscus
+
+BRANCH                       AGE        AHEAD  BEHIND  STATUS
+---------------------------  ---------  -----  ------  -------
+* main                       just now   0      0       CURRENT
+  feat/auth-refactor         3d ago     2      0       FRESH
+  feat/dark-mode             6d ago     5      1       FRESH
+  release/v2.1               18d ago    0      4       STALE
+  feat/old-experiment        1mo ago    1      19      STALE
+  chore/bump-deps            2mo ago    0      0       MERGED
+  wip/that-thing             3mo ago    3      0       STALE
+```
+
+```
+$ cuscus --clean | sh    # only after you've reviewed
+Deleted branch chore/bump-deps (was a1b2c3d).
+Deleted branch release/v2.1 (was e4f5g6h).
+```
+
+> [Landing page with full demo →](https://iamkorun.github.io/cuscus)
 
 ## Quick Start
 
@@ -196,11 +218,44 @@ cuscus -C /path/to/other-repo
 ## Features
 
 - **One-glance table** — branch name, age, ahead/behind your base, and health status in a single view
-- **Auto base detection** — finds `main`, `master`, or `trunk` without configuration
+- **Auto base detection** — finds `main`, `master`, or your origin's HEAD without configuration
 - **Safe cleanup** — `--clean` prints shell commands, never executes them; you pipe only when ready
 - **JSON output** — pipe to `jq` for scripting, CI gates, or custom dashboards
 - **Color-aware** — auto-disables ANSI when piped or when `NO_COLOR` is set
 - **Zero config** — run from any git repo, no setup required
+- **Single static binary** — no runtime, no dependencies, no Python/Node bootstrap
+
+## Exit codes
+
+cuscus is designed to be scriptable.
+
+| Code | Meaning |
+|------|---------|
+| `0`  | Success — even if there are stale or merged branches |
+| `1`  | Error — not in a git repo, invalid flags, or git failure |
+
+The presence of stale branches is **not** an error: it's the answer to a question
+you asked. If you want CI to fail when stale branches accumulate, parse the JSON:
+
+```sh
+# Fail if any branch is older than 30 days
+if cuscus --days 30 --json | jq -e '. | any(.status == "STALE")' >/dev/null; then
+  echo "::error::Stale branches detected"
+  exit 1
+fi
+```
+
+## Comparison
+
+| Need                                 | `git branch -v` | `git for-each-ref` | `cuscus`     |
+|--------------------------------------|:---------------:|:------------------:|:------------:|
+| List branches                        | yes             | yes                | yes          |
+| Last-commit age in human form        | no              | manual format      | **yes**      |
+| Ahead/behind vs base                 | no              | no                 | **yes**      |
+| Merged-into-base detection           | no              | no                 | **yes**      |
+| Color-coded health status            | no              | no                 | **yes**      |
+| Bulk-delete commands (review first)  | no              | no                 | **`--clean`**|
+| Machine-readable output for scripts  | no              | yes (raw)          | **`--json`** |
 
 ## Why "cuscus"?
 
