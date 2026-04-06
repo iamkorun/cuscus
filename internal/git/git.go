@@ -3,6 +3,7 @@ package git
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -26,7 +27,11 @@ func (e ExecRunner) Run(args ...string) (string, error) {
 		cmd.Dir = e.Dir
 	}
 	// Locale-independent output.
-	cmd.Env = append(cmd.Env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "PATH="+pathEnv())
+	cmd.Env = append(cmd.Env,
+		"LC_ALL=C",
+		"GIT_TERMINAL_PROMPT=0",
+		"PATH="+os.Getenv("PATH"),
+	)
 	out, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -77,36 +82,65 @@ func DetectBase(r Runner) (string, error) {
 }
 
 // ListBranches returns every local branch with metadata relative to base.
+//
+// Performance note: this issues 1 call to list refs, 1 call to compute the
+// merged set, and 1 call per non-base branch for ahead/behind counts. So a
+// repo with N branches needs N+1 git invocations, not 2N+1.
 func ListBranches(r Runner, base string) ([]Branch, error) {
-	// name<TAB>unix-timestamp<TAB>*/space (current marker)
 	const sep = "\x1f"
 	format := "%(refname:short)" + sep + "%(committerdate:unix)" + sep + "%(HEAD)"
 	out, err := r.Run("for-each-ref", "--format="+format, "refs/heads/")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list branches: %w", err)
 	}
+	// Build the merged set in one git call instead of one per branch.
+	merged, mergedErr := mergedSet(r, base)
+	// If we cannot determine merged status, fall through with an empty set
+	// so the user still sees branch ages and ahead/behind counts.
+
 	var branches []Branch
 	for _, raw := range splitLines(out) {
 		parts := strings.Split(raw, sep)
 		if len(parts) < 3 {
 			continue
 		}
-		ts, _ := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+		ts, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+		if err != nil {
+			// Skip refs with malformed timestamps rather than crashing.
+			continue
+		}
 		b := Branch{
 			Name:       parts[0],
 			LastCommit: time.Unix(ts, 0),
 			IsCurrent:  strings.TrimSpace(parts[2]) == "*",
 		}
 		if b.Name != base {
-			a, be, err := aheadBehind(r, base, b.Name)
-			if err == nil {
+			if a, be, err := aheadBehind(r, base, b.Name); err == nil {
 				b.Ahead, b.Behind = a, be
 			}
-			b.Merged = isMerged(r, base, b.Name)
+			if mergedErr == nil {
+				b.Merged = merged[b.Name]
+			}
 		}
 		branches = append(branches, b)
 	}
 	return branches, nil
+}
+
+// mergedSet returns the set of branches that are fully merged into base.
+// One git invocation, used to avoid an O(N) loop of `branch --merged` calls.
+func mergedSet(r Runner, base string) (map[string]bool, error) {
+	out, err := r.Run("branch", "--merged", base, "--format=%(refname:short)")
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]bool)
+	for _, name := range splitLines(out) {
+		if name = strings.TrimSpace(name); name != "" {
+			set[name] = true
+		}
+	}
+	return set, nil
 }
 
 func aheadBehind(r Runner, base, branch string) (int, int, error) {
@@ -118,22 +152,15 @@ func aheadBehind(r Runner, base, branch string) (int, int, error) {
 	if len(fields) != 2 {
 		return 0, 0, fmt.Errorf("unexpected rev-list output: %q", out)
 	}
-	behind, _ := strconv.Atoi(fields[0])
-	ahead, _ := strconv.Atoi(fields[1])
-	return ahead, behind, nil
-}
-
-func isMerged(r Runner, base, branch string) bool {
-	out, err := r.Run("branch", "--merged", base, "--format=%(refname:short)")
+	behind, err := strconv.Atoi(fields[0])
 	if err != nil {
-		return false
+		return 0, 0, fmt.Errorf("parse behind count %q: %w", fields[0], err)
 	}
-	for _, name := range splitLines(out) {
-		if strings.TrimSpace(name) == branch {
-			return true
-		}
+	ahead, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0, 0, fmt.Errorf("parse ahead count %q: %w", fields[1], err)
 	}
-	return false
+	return ahead, behind, nil
 }
 
 func splitLines(s string) []string {
@@ -143,12 +170,4 @@ func splitLines(s string) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
-}
-
-func pathEnv() string {
-	if p, err := exec.LookPath("git"); err == nil {
-		_ = p
-	}
-	// Pass through current PATH.
-	return getenv("PATH")
 }

@@ -2,6 +2,7 @@
 package audit
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/iamkorun/cuscus/internal/git"
@@ -47,48 +48,23 @@ func Audit(branches []git.Branch, staleDays int, now time.Time) []Report {
 }
 
 // HumanAge renders a duration like "3d ago", "5h ago", "just now".
+// Negative or sub-minute durations collapse to "just now" so future-dated
+// commits (clock skew) do not produce nonsense like "-3m ago".
 func HumanAge(d time.Duration) string {
-	if d < time.Minute {
+	switch {
+	case d < time.Minute:
 		return "just now"
-	}
-	if d < time.Hour {
-		return plural(int(d.Minutes()), "m")
-	}
-	if d < 24*time.Hour {
-		return plural(int(d.Hours()), "h")
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
 	}
 	days := int(d.Hours() / 24)
-	if days < 30 {
-		return plural(days, "d")
+	switch {
+	case days < 30:
+		return fmt.Sprintf("%dd ago", days)
+	case days < 365:
+		return fmt.Sprintf("%dmo ago", days/30)
 	}
-	if days < 365 {
-		return plural(days/30, "mo")
-	}
-	return plural(days/365, "y")
-}
-
-func plural(n int, unit string) string {
-	return itoa(n) + unit + " ago"
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
+	return fmt.Sprintf("%dy ago", days/365)
 }

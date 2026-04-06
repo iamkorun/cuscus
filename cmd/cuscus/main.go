@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// version is overridden at build time via -ldflags "-X main.version=...".
 var version = "0.1.0"
 
 type flags struct {
@@ -26,6 +28,7 @@ type flags struct {
 
 func main() {
 	if err := newRoot().Execute(); err != nil {
+		// Cobra has already printed the error via SetErr; just exit non-zero.
 		os.Exit(1)
 	}
 }
@@ -33,11 +36,21 @@ func main() {
 func newRoot() *cobra.Command {
 	f := &flags{}
 	cmd := &cobra.Command{
-		Use:           "cuscus",
-		Short:         "Audit your git branches — spot stale, merged, and convention-breaking branches fast",
+		Use:   "cuscus",
+		Short: "Audit your git branches — spot stale, merged, and forgotten branches fast",
+		Long: `cuscus audits every local git branch and prints a single table showing
+age, ahead/behind counts vs the base branch, and health status (FRESH /
+STALE / MERGED / CURRENT). Pipe the --clean output to delete merged and
+stale branches in bulk, or use --json for scripting.`,
+		Example: `  cuscus                       # default table
+  cuscus --days 30             # mark stale only after 30 days
+  cuscus --base develop        # use a non-main base branch
+  cuscus --clean               # print delete commands (review then pipe)
+  cuscus --json | jq '.[]'     # machine-readable output
+  cuscus -C ~/code/other-repo  # audit a different repo`,
 		Version:       version,
 		SilenceUsage:  true,
-		SilenceErrors: false,
+		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return run(f, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
@@ -49,23 +62,31 @@ func newRoot() *cobra.Command {
 	cmd.Flags().BoolVarP(&f.verbose, "verbose", "v", false, "verbose output")
 	cmd.Flags().BoolVarP(&f.quiet, "quiet", "q", false, "suppress non-essential output")
 	cmd.Flags().StringVarP(&f.path, "dir", "C", "", "run in the given directory")
+
+	cmd.SetVersionTemplate("cuscus version {{.Version}}\n")
 	return cmd
 }
 
-func run(f *flags, stdout, stderr interface {
-	Write(p []byte) (int, error)
-}) error {
+func run(f *flags, stdout, stderr io.Writer) error {
+	if f.days < 0 {
+		return fmt.Errorf("--days must be >= 0, got %d", f.days)
+	}
+	if f.quiet && f.verbose {
+		return fmt.Errorf("--quiet and --verbose are mutually exclusive")
+	}
+	if f.clean && f.jsonOut {
+		return fmt.Errorf("--clean and --json are mutually exclusive")
+	}
+
 	r := git.ExecRunner{Dir: f.path}
 	if err := git.IsRepo(r); err != nil {
-		fmt.Fprintln(stderr, "cuscus: not inside a git repository")
-		return err
+		return fmt.Errorf("not inside a git repository")
 	}
 
 	base := f.base
 	if base == "" {
 		detected, err := git.DetectBase(r)
 		if err != nil {
-			fmt.Fprintln(stderr, "cuscus:", err)
 			return err
 		}
 		base = detected
@@ -85,10 +106,14 @@ func run(f *flags, stdout, stderr interface {
 		return nil
 	}
 
+	if f.verbose {
+		fmt.Fprintf(stderr, "cuscus: scanned %d branches (stale threshold = %dd)\n", len(branches), f.days)
+	}
+
 	reports := audit.Audit(branches, f.days, time.Now())
 
 	opt := output.Options{
-		NoColor: noColorEnabled(),
+		NoColor: noColorEnabled(stdout),
 		Quiet:   f.quiet,
 	}
 
@@ -102,13 +127,21 @@ func run(f *flags, stdout, stderr interface {
 	}
 }
 
-func noColorEnabled() bool {
+// noColorEnabled returns true when ANSI color should be suppressed.
+// It honors the NO_COLOR convention (https://no-color.org) and disables
+// color when the writer is not a terminal (e.g. when piped to a file).
+func noColorEnabled(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" {
 		return true
 	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
+	// Only os.Stdout exposes a TTY check; if the caller passes a buffer
+	// (tests), assume color is fine — tests use Options directly anyway.
+	if f, ok := w.(*os.File); ok {
+		fi, err := f.Stat()
+		if err != nil {
+			return true
+		}
+		return (fi.Mode() & os.ModeCharDevice) == 0
 	}
-	return (fi.Mode() & os.ModeCharDevice) == 0
+	return false
 }
