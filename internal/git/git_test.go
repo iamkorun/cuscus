@@ -106,3 +106,88 @@ func TestNotARepo(t *testing.T) {
 		t.Error("expected error for non-repo")
 	}
 }
+
+func TestDetectBaseFallsBackToMaster(t *testing.T) {
+	dir := t.TempDir()
+	gitCmd(t, dir, "init", "-q", "-b", "master")
+	if err := os.WriteFile(filepath.Join(dir, "x"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, dir, "add", ".")
+	gitCmd(t, dir, "commit", "-q", "-m", "init")
+
+	r := ExecRunner{Dir: dir}
+	base, err := DetectBase(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base != "master" {
+		t.Errorf("base=%q want master", base)
+	}
+}
+
+func TestDetectBaseUnknown(t *testing.T) {
+	dir := t.TempDir()
+	gitCmd(t, dir, "init", "-q", "-b", "trunk")
+	if err := os.WriteFile(filepath.Join(dir, "x"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, dir, "add", ".")
+	gitCmd(t, dir, "commit", "-q", "-m", "init")
+
+	r := ExecRunner{Dir: dir}
+	if _, err := DetectBase(r); err == nil {
+		t.Error("expected error when no main/master/origin HEAD exists")
+	}
+}
+
+func TestListBranchesNoMergedYet(t *testing.T) {
+	dir := newRepo(t)
+	// One extra branch, never merged.
+	gitCmd(t, dir, "checkout", "-q", "-b", "lone")
+	if err := os.WriteFile(filepath.Join(dir, "lone.txt"), []byte("z"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, dir, "add", ".")
+	gitCmd(t, dir, "commit", "-q", "-m", "lone")
+	gitCmd(t, dir, "checkout", "-q", "main")
+
+	r := ExecRunner{Dir: dir}
+	branches, err := ListBranches(r, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range branches {
+		if b.Name == "lone" && b.Merged {
+			t.Errorf("lone should not be merged: %+v", b)
+		}
+	}
+}
+
+func TestSplitLinesEdgeCases(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+	}{
+		{"", 0},
+		{"\n", 0},
+		{"a", 1},
+		{"a\n", 1},
+		{"a\nb", 2},
+		{"a\r\nb\r\n", 2},
+	}
+	for _, c := range cases {
+		got := splitLines(c.in)
+		if len(got) != c.want {
+			t.Errorf("splitLines(%q) len=%d want %d", c.in, len(got), c.want)
+		}
+	}
+}
+
+func TestAheadBehindBadBranch(t *testing.T) {
+	dir := newRepo(t)
+	r := ExecRunner{Dir: dir}
+	if _, _, err := aheadBehind(r, "main", "does-not-exist"); err == nil {
+		t.Error("expected error for missing branch")
+	}
+}
