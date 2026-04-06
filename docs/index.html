@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>cuscus — Audit your git branches</title>
+  <meta name="description" content="A tiny Go CLI that audits local git branches. Spot stale, merged, and forgotten branches in one table. Zero config.">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="cuscus — Git branch auditor">
+  <meta property="og:description" content="Spot stale, merged, and forgotten git branches in one table. One command, zero config.">
+  <meta property="og:image" content="https://iamkorun.github.io/cuscus/og.png">
+  <meta property="og:url" content="https://iamkorun.github.io/cuscus">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="cuscus — Git branch auditor">
+  <meta name="twitter:description" content="Spot stale, merged, and forgotten git branches in one table.">
+  <meta name="twitter:image" content="https://iamkorun.github.io/cuscus/og.png">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            mono: ['"JetBrains Mono"', 'monospace'],
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            bg: '#09090b',
+            surface: '#111113',
+            border: '#27272a',
+            muted: '#52525b',
+            text: '#e4e4e7',
+            dim: '#a1a1aa',
+            em: '#34d399',      /* emerald-400 */
+            'em-dim': '#065f46',
+            'em-glow': 'rgba(52,211,153,0.15)',
+          },
+          animation: {
+            'cursor-blink': 'blink 1.1s step-end infinite',
+            'fade-up': 'fadeUp 0.6s ease both',
+            'fade-in': 'fadeIn 0.5s ease both',
+          },
+          keyframes: {
+            blink: {
+              '0%,100%': { opacity: '1' },
+              '50%': { opacity: '0' },
+            },
+            fadeUp: {
+              from: { opacity: '0', transform: 'translateY(16px)' },
+              to:   { opacity: '1', transform: 'translateY(0)' },
+            },
+            fadeIn: {
+              from: { opacity: '0' },
+              to:   { opacity: '1' },
+            },
+          },
+        },
+      },
+    }
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { background-color: #09090b; color: #e4e4e7; font-family: 'Inter', system-ui, sans-serif; }
+
+    /* Subtle grid overlay */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(52,211,153,0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(52,211,153,0.03) 1px, transparent 1px);
+      background-size: 48px 48px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Radial glow behind hero */
+    .hero-glow {
+      position: absolute;
+      top: -20%;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 700px;
+      height: 500px;
+      background: radial-gradient(ellipse at center, rgba(52,211,153,0.10) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .terminal {
+      background: #0d0d0f;
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      line-height: 1.6;
+    }
+    .terminal-bar {
+      background: #1c1c1e;
+      border-bottom: 1px solid #27272a;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-radius: 8px 8px 0 0;
+    }
+    .dot { width: 12px; height: 12px; border-radius: 50%; }
+
+    .copy-btn {
+      background: #1c1c1e;
+      border: 1px solid #3f3f46;
+      color: #a1a1aa;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      padding: 6px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .copy-btn:hover { border-color: #34d399; color: #34d399; background: rgba(52,211,153,0.07); }
+    .copy-btn.copied { border-color: #34d399; color: #34d399; }
+
+    /* Status badge colors matching the CLI */
+    .status-current { color: #22d3ee; }  /* cyan */
+    .status-fresh   { color: #4ade80; }  /* green */
+    .status-stale   { color: #fbbf24; }  /* amber */
+    .status-merged  { color: #f87171; }  /* red */
+
+    /* Table header */
+    .tbl-header { color: #71717a; letter-spacing: 0.05em; }
+    .tbl-divider { color: #3f3f46; }
+    .tbl-name    { color: #e4e4e7; }
+    .tbl-age     { color: #a1a1aa; }
+    .tbl-num     { color: #71717a; }
+
+    /* Scroll animations */
+    .reveal {
+      opacity: 0;
+      transform: translateY(20px);
+      transition: opacity 0.5s ease, transform 0.5s ease;
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: none;
+    }
+
+    /* Feature card hover */
+    .feature-card {
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 20px 24px;
+      background: #111113;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .feature-card:hover {
+      border-color: rgba(52,211,153,0.4);
+      background: rgba(52,211,153,0.04);
+    }
+
+    /* Install tabs */
+    .tab-btn {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      padding: 6px 14px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.15s;
+      background: transparent;
+      border: 1px solid transparent;
+      color: #71717a;
+    }
+    .tab-btn.active, .tab-btn:hover {
+      background: rgba(52,211,153,0.08);
+      border-color: rgba(52,211,153,0.3);
+      color: #34d399;
+    }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+  </style>
+</head>
+<body class="relative">
+
+  <!-- ─── NAV ─────────────────────────────────────────────── -->
+  <nav class="relative z-10 flex items-center justify-between px-6 py-4 max-w-5xl mx-auto">
+    <span class="font-mono text-em font-semibold tracking-tight">🌿 cuscus</span>
+    <div class="flex items-center gap-6">
+      <a href="#features" class="text-sm text-dim hover:text-text transition-colors">Features</a>
+      <a href="#install" class="text-sm text-dim hover:text-text transition-colors">Install</a>
+      <a href="#usage" class="text-sm text-dim hover:text-text transition-colors">Usage</a>
+      <a href="https://github.com/iamkorun/cuscus" target="_blank"
+         class="flex items-center gap-1.5 text-sm font-mono text-em border border-em-dim hover:border-em hover:bg-em-glow px-3 py-1.5 rounded-md transition-all">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+        GitHub
+      </a>
+    </div>
+  </nav>
+
+  <!-- ─── HERO ─────────────────────────────────────────────── -->
+  <section class="relative z-10 pt-20 pb-16 px-6 text-center">
+    <div class="hero-glow"></div>
+
+    <div class="inline-flex items-center gap-2 bg-surface border border-border rounded-full px-4 py-1.5 text-xs font-mono text-em mb-8 animate-fade-in">
+      <span class="w-2 h-2 rounded-full bg-em animate-pulse"></span>
+      v0.1.0 — zero config, single binary
+    </div>
+
+    <h1 class="text-4xl sm:text-6xl font-bold tracking-tight text-text mb-4 animate-fade-up" style="animation-delay:0.1s">
+      Your git branches.<br>
+      <span class="text-em">All accounted for.</span>
+    </h1>
+
+    <p class="text-lg text-dim max-w-xl mx-auto mb-10 animate-fade-up" style="animation-delay:0.2s">
+      cuscus audits every local branch — age, ahead/behind, merged status —
+      and prints it in one clean table. No config. No clutter.
+    </p>
+
+    <!-- Install command -->
+    <div class="max-w-xl mx-auto mb-4 animate-fade-up" style="animation-delay:0.3s">
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dot" style="background:#ff5f56"></div>
+          <div class="dot" style="background:#ffbd2e"></div>
+          <div class="dot" style="background:#27c93f"></div>
+          <span class="ml-3 text-muted text-xs font-mono flex-1">terminal</span>
+          <button class="copy-btn" id="install-copy" onclick="copyInstall()">copy</button>
+        </div>
+        <div class="p-4 text-left">
+          <span class="text-muted">$</span>
+          <span class="text-em font-mono ml-2" id="install-cmd">go install github.com/iamkorun/cuscus/cmd/cuscus@latest</span>
+          <span class="animate-cursor-blink text-em ml-0.5">▌</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-center gap-4 animate-fade-up" style="animation-delay:0.4s">
+      <a href="https://github.com/iamkorun/cuscus/releases" target="_blank"
+         class="text-sm text-dim hover:text-text transition-colors underline underline-offset-2">
+        Pre-built binaries →
+      </a>
+      <span class="text-border">|</span>
+      <a href="https://github.com/iamkorun/cuscus" target="_blank"
+         class="text-sm text-dim hover:text-text transition-colors underline underline-offset-2">
+        View on GitHub →
+      </a>
+    </div>
+  </section>
+
+  <!-- ─── DEMO TERMINAL ────────────────────────────────────── -->
+  <section class="relative z-10 max-w-3xl mx-auto px-6 pb-20 reveal">
+    <div class="terminal">
+      <div class="terminal-bar">
+        <div class="dot" style="background:#ff5f56"></div>
+        <div class="dot" style="background:#ffbd2e"></div>
+        <div class="dot" style="background:#27c93f"></div>
+        <span class="ml-3 text-muted text-xs font-mono">~/projects/my-app</span>
+      </div>
+      <div class="p-5 overflow-x-auto">
+        <div class="font-mono text-sm whitespace-pre leading-relaxed">
+<span class="text-muted">$</span> <span class="text-text">cuscus</span>
+
+<span class="tbl-header">BRANCH                    AGE       AHEAD  BEHIND  STATUS</span>
+<span class="tbl-divider">------------------------  --------  -----  ------  -------</span>
+<span class="tbl-name">* main                    </span><span class="tbl-age">just now  </span><span class="tbl-num">0      0       </span><span class="status-current">CURRENT</span>
+<span class="tbl-name">  feat/auth-refactor      </span><span class="tbl-age">3d ago    </span><span class="tbl-num">2      0       </span><span class="status-fresh">FRESH</span>
+<span class="tbl-name">  feat/dark-mode          </span><span class="tbl-age">6d ago    </span><span class="tbl-num">5      1       </span><span class="status-fresh">FRESH</span>
+<span class="tbl-name">  release/v2.1            </span><span class="tbl-age">18d ago   </span><span class="tbl-num">0      4       </span><span class="status-stale">STALE</span>
+<span class="tbl-name">  feat/old-experiment     </span><span class="tbl-age">1mo ago   </span><span class="tbl-num">1      19      </span><span class="status-stale">STALE</span>
+<span class="tbl-name">  chore/bump-deps         </span><span class="tbl-age">2mo ago   </span><span class="tbl-num">0      0       </span><span class="status-merged">MERGED</span>
+<span class="tbl-name">  wip/that-thing          </span><span class="tbl-age">3mo ago   </span><span class="tbl-num">3      0       </span><span class="status-stale">STALE</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Legend -->
+    <div class="flex flex-wrap gap-x-6 gap-y-2 mt-4 px-1 text-xs font-mono">
+      <span><span class="status-current">■ CURRENT</span> <span class="text-muted">— checked out</span></span>
+      <span><span class="status-fresh">■ FRESH</span>   <span class="text-muted">— active, within threshold</span></span>
+      <span><span class="status-stale">■ STALE</span>   <span class="text-muted">— no commits beyond threshold</span></span>
+      <span><span class="status-merged">■ MERGED</span>  <span class="text-muted">— fully merged into base</span></span>
+    </div>
+  </section>
+
+  <!-- ─── FEATURES ─────────────────────────────────────────── -->
+  <section id="features" class="relative z-10 max-w-5xl mx-auto px-6 pb-24">
+    <div class="text-center mb-12 reveal">
+      <h2 class="text-2xl font-bold text-text mb-3">Everything you need. Nothing you don't.</h2>
+      <p class="text-dim">Built for developers who live in the terminal.</p>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+      <div class="feature-card reveal">
+        <div class="flex items-start gap-3">
+          <div class="mt-0.5 text-em shrink-0">
+            <!-- table icon -->
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.375 19.5h17.25m-17.25 0a1.125 1.125 0 01-1.125-1.125M3.375 19.5h7.5c.621 0 1.125-.504 1.125-1.125m-9.75 0V5.625m0 12.75v-1.5c0-.621.504-1.125 1.125-1.125m18.375 2.625V5.625m0 12.75c0 .621-.504 1.125-1.125 1.125m1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125m0 3.75h-7.5A1.125 1.125 0 0112 18.375m9.75-12.75c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125m19.5 0v1.5c0 .621-.504 1.125-1.125 1.125M2.25 5.625v1.5c0 .621.504 1.125 1.125 1.125m0 0h17.25m-17.25 0c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125M21 12.375v1.5c0 .621-.504 1.125-1.125 1.125m-17.25 0h17.25"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="font-semibold text-text mb-1">One-glance table</h3>
+            <p class="text-sm text-dim">Branch name, age, ahead/behind counts, and health status — all in a single aligned table. No grep, no piping, no mental math.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="feature-card reveal">
+        <div class="flex items-start gap-3">
+          <div class="mt-0.5 text-em shrink-0">
+            <!-- shield icon -->
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="font-semibold text-text mb-1">Safe cleanup</h3>
+            <p class="text-sm text-dim"><code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">--clean</code> prints <code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">git branch -d/-D</code> commands — never runs them. You review, then pipe. Nothing is deleted without your explicit action.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="feature-card reveal">
+        <div class="flex items-start gap-3">
+          <div class="mt-0.5 text-em shrink-0">
+            <!-- code icon -->
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="font-semibold text-text mb-1">JSON + pipe-friendly</h3>
+            <p class="text-sm text-dim">Machine-readable output with <code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">--json</code>. Auto-disables ANSI when piped or <code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">NO_COLOR</code> is set. Plays well with <code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">jq</code> and CI scripts.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="feature-card reveal">
+        <div class="flex items-start gap-3">
+          <div class="mt-0.5 text-em shrink-0">
+            <!-- lightning icon -->
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="font-semibold text-text mb-1">Zero config, instant start</h3>
+            <p class="text-sm text-dim">Auto-detects <code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">main</code>, <code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">master</code>, and <code class="font-mono text-xs bg-surface border border-border rounded px-1 py-0.5">trunk</code>. Run it in any git repo with no setup. Single static binary — no runtime, no dependencies.</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ─── INSTALL ───────────────────────────────────────────── -->
+  <section id="install" class="relative z-10 max-w-3xl mx-auto px-6 pb-24 reveal">
+    <h2 class="text-2xl font-bold text-text mb-2">Install</h2>
+    <p class="text-dim text-sm mb-8">Requires Go 1.21+. Or grab a pre-built binary.</p>
+
+    <!-- Tabs -->
+    <div class="flex gap-2 mb-4" id="install-tabs">
+      <button class="tab-btn active" onclick="switchTab('go-install')">go install</button>
+      <button class="tab-btn" onclick="switchTab('binary')">binary</button>
+      <button class="tab-btn" onclick="switchTab('brew')">brew</button>
+    </div>
+
+    <div id="go-install" class="tab-panel active">
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dot" style="background:#ff5f56"></div>
+          <div class="dot" style="background:#ffbd2e"></div>
+          <div class="dot" style="background:#27c93f"></div>
+          <button class="copy-btn ml-auto" onclick="copyText('go install github.com/iamkorun/cuscus/cmd/cuscus@latest', this)">copy</button>
+        </div>
+        <div class="p-4 font-mono text-sm">
+          <span class="text-muted">$</span>
+          <span class="text-text ml-2">go install github.com/iamkorun/cuscus/cmd/cuscus@latest</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="binary" class="tab-panel">
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dot" style="background:#ff5f56"></div>
+          <div class="dot" style="background:#ffbd2e"></div>
+          <div class="dot" style="background:#27c93f"></div>
+        </div>
+        <div class="p-4 font-mono text-sm space-y-1 text-dim">
+          Download a pre-built binary from the
+          <a href="https://github.com/iamkorun/cuscus/releases" target="_blank"
+             class="text-em underline underline-offset-2">Releases page</a>.
+          <br><br>
+          <span class="text-text">Linux / macOS / Windows — x86_64 and ARM64 supported.</span>
+          <br>
+          <span class="text-muted">No runtime required. Extract and put in your PATH.</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="brew" class="tab-panel">
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dot" style="background:#ff5f56"></div>
+          <div class="dot" style="background:#ffbd2e"></div>
+          <div class="dot" style="background:#27c93f"></div>
+        </div>
+        <div class="p-4 font-mono text-sm text-muted">
+          <span class="text-dim"># Coming soon</span><br>
+          <span class="text-muted">$ brew install iamkorun/tap/cuscus</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── USAGE ─────────────────────────────────────────────── -->
+  <section id="usage" class="relative z-10 max-w-3xl mx-auto px-6 pb-24">
+    <h2 class="text-2xl font-bold text-text mb-8 reveal">Usage examples</h2>
+
+    <!-- Example 1 -->
+    <div class="mb-8 reveal">
+      <p class="text-sm text-dim font-mono mb-3">
+        <span class="text-em">#</span> Increase the stale threshold to 30 days
+      </p>
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dot" style="background:#ff5f56"></div>
+          <div class="dot" style="background:#ffbd2e"></div>
+          <div class="dot" style="background:#27c93f"></div>
+        </div>
+        <div class="p-4 font-mono text-sm whitespace-pre leading-relaxed overflow-x-auto">
+<span class="text-muted">$</span> <span class="text-text">cuscus --days 30</span>
+
+<span class="tbl-header">BRANCH            AGE      AHEAD  BEHIND  STATUS</span>
+<span class="tbl-divider">----------------  -------  -----  ------  ------</span>
+<span class="tbl-name">* main            </span><span class="tbl-age">just now </span><span class="tbl-num">0      0       </span><span class="status-current">CURRENT</span>
+<span class="tbl-name">  feat/search     </span><span class="tbl-age">22d ago  </span><span class="tbl-num">3      0       </span><span class="status-fresh">FRESH</span>
+<span class="tbl-name">  chore/ci        </span><span class="tbl-age">2mo ago  </span><span class="tbl-num">0      0       </span><span class="status-merged">MERGED</span></div>
+      </div>
+    </div>
+
+    <!-- Example 2 -->
+    <div class="mb-8 reveal">
+      <p class="text-sm text-dim font-mono mb-3">
+        <span class="text-em">#</span> Print cleanup commands, review, then pipe
+      </p>
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dot" style="background:#ff5f56"></div>
+          <div class="dot" style="background:#ffbd2e"></div>
+          <div class="dot" style="background:#27c93f"></div>
+        </div>
+        <div class="p-4 font-mono text-sm whitespace-pre leading-relaxed overflow-x-auto">
+<span class="text-muted">$</span> <span class="text-text">cuscus --clean</span>
+<span class="status-merged">git branch -d chore/bump-deps</span>
+<span class="status-stale">git branch -D release/v2.1  # STALE — force delete</span>
+<span class="status-stale">git branch -D wip/that-thing  # STALE — force delete</span>
+
+<span class="text-muted">$</span> <span class="text-text">cuscus --clean | sh</span>   <span class="text-muted"># Only when you're sure</span></div>
+      </div>
+    </div>
+
+    <!-- Example 3 -->
+    <div class="reveal">
+      <p class="text-sm text-dim font-mono mb-3">
+        <span class="text-em">#</span> Filter stale branches with jq
+      </p>
+      <div class="terminal">
+        <div class="terminal-bar">
+          <div class="dot" style="background:#ff5f56"></div>
+          <div class="dot" style="background:#ffbd2e"></div>
+          <div class="dot" style="background:#27c93f"></div>
+        </div>
+        <div class="p-4 font-mono text-sm whitespace-pre leading-relaxed overflow-x-auto">
+<span class="text-muted">$</span> <span class="text-text">cuscus --json | jq '.[] | select(.status == "STALE") | .branch.name'</span>
+
+<span class="status-stale">"release/v2.1"</span>
+<span class="status-stale">"wip/that-thing"</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── WHY CUSCUS ────────────────────────────────────────── -->
+  <section class="relative z-10 max-w-3xl mx-auto px-6 pb-24 reveal">
+    <div class="border border-border rounded-lg p-8 bg-surface">
+      <div class="text-4xl mb-4">🌿</div>
+      <h2 class="text-xl font-semibold text-text mb-3">Why "cuscus"?</h2>
+      <p class="text-dim leading-relaxed">
+        The <a href="https://en.wikipedia.org/wiki/Cuscus" target="_blank" class="text-em hover:underline">cuscus</a>
+        is a marsupial native to the rainforests of Papua New Guinea and northern Australia.
+        It spends its entire life in the tree canopy, gripping branches with its prehensile tail
+        and curved claws — never losing track of where it is.
+        <br><br>
+        That's the tool: something that clings to your git tree, accounts for every branch,
+        and notices when one has been sitting dead on the vine for too long.
+      </p>
+    </div>
+  </section>
+
+  <!-- ─── FOOTER ────────────────────────────────────────────── -->
+  <footer class="relative z-10 border-t border-border py-12 px-6">
+    <div class="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6">
+      <div class="flex items-center gap-6 text-sm text-muted font-mono">
+        <a href="https://github.com/iamkorun/cuscus" target="_blank" class="hover:text-text transition-colors">GitHub</a>
+        <a href="https://github.com/iamkorun/cuscus/releases" target="_blank" class="hover:text-text transition-colors">Releases</a>
+        <a href="https://github.com/iamkorun/cuscus/blob/main/LICENSE" target="_blank" class="hover:text-text transition-colors">MIT</a>
+      </div>
+
+      <div class="flex items-center gap-4">
+        <a href="https://github.com/iamkorun/cuscus/stargazers" target="_blank">
+          <img src="https://img.shields.io/github/stars/iamkorun/cuscus?style=social" alt="GitHub Stars" height="20">
+        </a>
+        <a href="https://buymeacoffee.com/iamkorun" target="_blank">
+          <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="36" style="height:36px">
+        </a>
+      </div>
+    </div>
+
+    <p class="text-center text-xs text-muted font-mono mt-8">
+      © 2026 iamkorun · Made with Go and too many stale branches
+    </p>
+  </footer>
+
+  <script>
+    // Copy install command
+    function copyInstall() {
+      const cmd = document.getElementById('install-cmd').textContent;
+      navigator.clipboard.writeText(cmd).then(() => {
+        const btn = document.getElementById('install-copy');
+        btn.textContent = 'copied!';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('copied'); }, 2000);
+      });
+    }
+
+    // Generic copy
+    function copyText(text, btn) {
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'copied!';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('copied'); }, 2000);
+      });
+    }
+
+    // Install tabs
+    function switchTab(id) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+      event.target.classList.add('active');
+    }
+
+    // Scroll reveal
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.classList.add('visible');
+          observer.unobserve(e.target);
+        }
+      });
+    }, { threshold: 0.1 });
+
+    document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+  </script>
+</body>
+</html>
