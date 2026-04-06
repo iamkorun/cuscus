@@ -83,6 +83,29 @@ func TestRunSingleBranchQuiet(t *testing.T) {
 	}
 }
 
+func TestRunSingleBranchJSONStillEmitsArray(t *testing.T) {
+	dir := gitInit(t)
+	stdout, _, err := runRoot(t, dir, "--json")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	trim := strings.TrimSpace(stdout)
+	if !strings.HasPrefix(trim, "[") || !strings.HasSuffix(trim, "]") {
+		t.Errorf("single-branch JSON should still be a valid array, got %q", stdout)
+	}
+}
+
+func TestRunSingleBranchCleanEmitsCommentOnly(t *testing.T) {
+	dir := gitInit(t)
+	stdout, _, err := runRoot(t, dir, "--clean")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(stdout, "Nothing to clean") {
+		t.Errorf("single-branch clean output should be `# Nothing to clean.`, got %q", stdout)
+	}
+}
+
 func TestRunTableOutput(t *testing.T) {
 	dir := gitInit(t)
 	gitRun(t, dir, "checkout", "-q", "-b", "feat/x")

@@ -28,7 +28,7 @@ type flags struct {
 
 func main() {
 	if err := newRoot().Execute(); err != nil {
-		// Cobra has already printed the error via SetErr; just exit non-zero.
+		fmt.Fprintln(os.Stderr, "cuscus:", err)
 		os.Exit(1)
 	}
 }
@@ -99,15 +99,19 @@ func run(f *flags, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(branches) <= 1 {
+
+	if f.verbose {
+		fmt.Fprintf(stderr, "cuscus: scanned %d branches (stale threshold = %dd)\n", len(branches), f.days)
+	}
+
+	// Friendly short-circuit for the default table view: a fresh repo with
+	// only the base branch is not interesting. JSON and --clean callers are
+	// scripts; they get a real (possibly single-element) result instead.
+	if len(branches) <= 1 && !f.jsonOut && !f.clean {
 		if !f.quiet {
 			fmt.Fprintln(stdout, "Only one branch — nothing to audit.")
 		}
 		return nil
-	}
-
-	if f.verbose {
-		fmt.Fprintf(stderr, "cuscus: scanned %d branches (stale threshold = %dd)\n", len(branches), f.days)
 	}
 
 	reports := audit.Audit(branches, f.days, time.Now())
